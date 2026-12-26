@@ -13,12 +13,32 @@ use crate::{Mode, PdfCraftApp, RightPanel, docking, home, icons, panels};
 const MIN_WIDTH: f32 = 640.0;
 const MIN_HEIGHT: f32 = 480.0;
 const BAR: f32 = 52.0;
+/// Text stays readable at this scale; `MAX_ZOOMED_WIDTH` keeps a scaled phone below [`MIN_WIDTH`].
+const MIN_DIALOG_ZOOM: f32 = 0.7;
+const MAX_ZOOMED_WIDTH: f32 = MIN_WIDTH * MIN_DIALOG_ZOOM;
 
 impl PdfCraftApp {
     /// Whether the phone layout is in use.
     pub fn compact(&self, ctx: &egui::Context) -> bool {
         let size = ctx.content_rect().size();
         self.touch_ui && (size.x < MIN_WIDTH || size.y < MIN_HEIGHT)
+    }
+
+    /// Scales the interface down while a dialog wider than a phone held upright is open, so its
+    /// buttons aren't off the screen. What still doesn't fit scrolls.
+    pub(crate) fn dialog_zoom(&mut self, ctx: &egui::Context) -> f32 {
+        let needs = egui::Id::new("dialog").with("needs");
+        let measured = ctx.data_mut(|d| d.remove_temp::<f32>(needs));
+        let zoom = self.dialog_zoom.unwrap_or(1.0);
+        let width = ctx.content_rect().width() * zoom;
+        if self.dialog.is_none() || !self.compact(ctx) || width >= MAX_ZOOMED_WIDTH {
+            self.dialog_zoom = None;
+        } else if let Some(needs) = measured {
+            // Only ever smaller while the dialog is open: some of its rows take the width they
+            // gain, and following them back up would never settle.
+            self.dialog_zoom = Some((width / needs.max(1.0)).clamp(MIN_DIALOG_ZOOM, zoom));
+        }
+        self.dialog_zoom.unwrap_or(1.0)
     }
 
     /// Whether dragging a finger over the page scrolls it instead of selecting text.

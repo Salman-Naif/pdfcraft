@@ -100,16 +100,31 @@ fn large_screens_and_mice_keep_the_desktop_layout() {
     }
 }
 
+/// Every dialog a command opens fits across a phone, buttons included. The mark dialogs' two
+/// columns are the exception: they scroll sideways.
 #[test]
 fn dialogs_fit_a_phone() {
-    let mut h = harness(vec2(390.0, 700.0), true);
-    for command in ["print.dialog", "file.properties"] {
-        h.state_mut().run_command(command);
-        h.run_steps(4);
-        assert!(h.state().dialog.is_some(), "{command}");
-        let card = h.ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("dialog").with("card"))).expect("the dialog is drawn");
-        assert!(card.left() >= 0.0 && card.right() <= 390.0 && card.top() >= 0.0 && card.bottom() <= 700.0, "{command}: {card:?}");
-        h.state_mut().dialog = None;
-        h.run_steps(2);
+    let mut checked = 0;
+    for command in pdfcraft_engine::commands::COMMANDS {
+        // These open a file picker, a browser or nothing of this window.
+        if ["quit", "open", "help."].iter().any(|skip| command.id.contains(skip)) {
+            continue;
+        }
+        let mut h = harness(vec2(390.0, 700.0), true);
+        h.state_mut().save_override = Some("/nonexistent/x".into());
+        h.state_mut().run_command(command.id);
+        h.run_steps(6);
+        if h.state().dialog.is_none() || matches!(h.state().dialog, Some(pdfcraft_ui_egui::Dialog::Marks(_))) {
+            continue;
+        }
+        let screen = h.ctx.content_rect();
+        let get = |key: &str| egui::Id::new("dialog").with(key);
+        let card = h.ctx.data(|d| d.get_temp::<egui::Rect>(get("card"))).expect("the dialog is drawn");
+        assert!(screen.expand(1.0).contains_rect(card), "{}: {card:?} on {screen:?}", command.id);
+        let needs = h.ctx.data(|d| d.get_temp::<f32>(get("needs"))).expect("measured");
+        assert!(needs <= screen.width() + 1.0, "{} needs {needs} of {}", command.id, screen.width());
+        assert!(card.width() + 18.0 >= needs, "{}: {} wide, of {needs}", command.id, card.width());
+        checked += 1;
     }
+    assert!(checked > 20, "only {checked} dialogs opened");
 }

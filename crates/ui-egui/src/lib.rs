@@ -462,6 +462,8 @@ pub struct PdfCraftApp {
     pub touch_select: bool,
     /// Whether the phone layout was in use last frame.
     compact_shown: bool,
+    /// How far the open dialog is scaled down to fit a phone (`compact::dialog_zoom`).
+    dialog_zoom: Option<f32>,
     pub right: Option<RightPanel>,
     /// The right panel that was open when the user switched to Read mode, which starts with the
     /// panes closed; leaving Read mode brings it back unless the user opened or closed a pane in
@@ -812,6 +814,7 @@ impl PdfCraftApp {
             touch_ui: false,
             touch_select: false,
             compact_shown: false,
+            dialog_zoom: None,
             right: None,
             right_before_read: None,
             comments_panel_closed: false,
@@ -2415,7 +2418,8 @@ impl eframe::App for PdfCraftApp {
         // Back from another tool, a finger scrolls again.
         self.touch_select &= self.quick_tool == QuickTool::Select;
         let native = ctx.native_pixels_per_point().unwrap_or(1.0);
-        ui_scale::sync(ctx, ui_scale::zoom(self.ui_scale, self.system_text_scale, native), &mut self.ui_scale_applied);
+        let zoom = ui_scale::zoom(self.ui_scale, self.system_text_scale, native) * self.dialog_zoom(ctx);
+        ui_scale::sync(ctx, zoom, &mut self.ui_scale_applied);
         // Remember user work even if its tab is subsequently closed or Home is selected.
         self.startup_superseded |= !self.views.is_empty() || self.combine_showing() || self.dialog.is_some() || self.password_prompt.is_some();
         // Also done in `raw_input_hook`, before input; here for hosts that don't call the hook.

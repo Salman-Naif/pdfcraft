@@ -50,7 +50,12 @@ pub fn show_modal<R>(ctx: &egui::Context, id: &str, content: impl FnOnce(&mut eg
             content(ui)
         } else {
             let room = (screen - vec2(DIALOG_MARGIN, DIALOG_MARGIN)).max(vec2(1.0, 1.0));
-            egui::ScrollArea::both().id_salt("small-screen-dialog").max_width(room.x).max_height(room.y).show(ui, content).inner
+            // Otherwise the modal stays as small as it was first drawn.
+            ui.set_max_size(room);
+            let out = egui::ScrollArea::both().id_salt("small-screen-dialog").max_width(room.x).max_height(room.y).show(ui, content);
+            // The screen width this dialog needs, for `compact::dialog_zoom`.
+            ui.ctx().data_mut(|d| d.insert_temp(stored.with("needs"), out.content_size.x + DIALOG_MARGIN));
+            out.inner
         };
         // The frame's stroke sits outside this content rect; the stored card is the fill.
         let card = ui.min_rect().expand2(egui::vec2(f32::from(DIALOG_PAD_X), f32::from(DIALOG_PAD_Y)));
