@@ -2,6 +2,7 @@
 plan/
 /target
 /dist
+/smoke
 /corpus
 /log
 .DS_Store

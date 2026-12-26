@@ -52,8 +52,11 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     app.active = None;
                     app.combine_tab.focused = false;
                 }
+                let compact = app.compact(ui.ctx());
                 // Keep the two icon buttons, Discord's text/padding and three gaps outside the scrolling tabs.
                 let controls_width = ui.fonts_mut(|f| f.layout_no_wrap("Discord".into(), theme::medium(13.0), t.text).size().x) + 2.0 * button + 50.0;
+                // A phone has no room for them; Menu ▸ View and Help offer the same.
+                let controls_width = if compact { 0.0 } else { controls_width };
                 // Open stays in sight after the tabs: its icon, text and padding, and the gaps around it.
                 let open_width = ui.fonts_mut(|f| f.layout_no_wrap(tl!("Open").into(), theme::medium(13.0), t.text).size().x) + 38.0 + 12.0;
                 let mut tabs_width = (ui.available_width() - controls_width - open_width).max(0.0);
@@ -192,6 +195,9 @@ pub fn tab_strip(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 let tip = crate::commands::command_tip(ui.ctx(), tl!("Open a PDF ({key})"), "file.open");
                 if widgets::ghost_button_sized(ui, "plus", tl!("Open"), tab_h).on_hover_text(tip).clicked() {
                     app.open_dialog();
+                }
+                if compact {
+                    return;
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let (icon, label) = match app.theme_preference {
@@ -383,19 +389,17 @@ pub fn mode_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         .exact_size(48.0)
         .frame(egui::Frame::NONE.fill(t.chrome).inner_margin(egui::Margin::symmetric(10, 0)).stroke(Stroke::new(1.0, t.divider)))
         .show(ui, |ui| {
+            if app.compact(ui.ctx()) {
+                compact_mode_bar(app, ui);
+                return;
+            }
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 main_menu(app, ui);
                 ui.add_space(6.0);
                 ui.painter().vline(ui.cursor().left(), ui.max_rect().y_range().shrink(12.0), Stroke::new(1.0, t.divider));
                 ui.add_space(10.0);
-                for (mode, label) in
-                    [(Mode::AllTools, "All tools"), (Mode::Read, "Read"), (Mode::Edit, "Edit"), (Mode::Convert, "Convert"), (Mode::Sign, "E-Sign")]
-                {
-                    if widgets::mode_tab(ui, tl!(label), app.mode == mode).clicked() {
-                        app.switch_mode(mode, true);
-                    }
-                }
+                mode_tabs(app, ui);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let has_doc = app.active.is_some();
@@ -422,9 +426,41 @@ pub fn mode_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         });
 }
 
+fn mode_tabs(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    for (mode, label) in
+        [(Mode::AllTools, "All tools"), (Mode::Read, "Read"), (Mode::Edit, "Edit"), (Mode::Convert, "Convert"), (Mode::Sign, "E-Sign")]
+    {
+        if widgets::mode_tab(ui, tl!(label), app.mode == mode).clicked() {
+            app.switch_mode(mode, true);
+        }
+    }
+}
+
+/// The mode bar on a phone: the menu, save and the command search stay put; the modes between
+/// them scroll sideways.
+fn compact_mode_bar(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        if icons::button(ui, "search", 36.0, false, tl!("Find tools and commands")).clicked() {
+            app.palette_open = true;
+        }
+        if app.active.is_some() && icons::button(ui, "save", 36.0, false, tl!("Save")).clicked() {
+            app.run_command("file.save");
+        }
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            main_menu(app, ui);
+            egui::ScrollArea::horizontal().id_salt("compact_modes").show(ui, |ui| ui.horizontal_centered(|ui| mode_tabs(app, ui)));
+        });
+    });
+}
+
 fn main_menu(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
-    let resp = widgets::ghost_button(ui, "panel-left", tl!("Menu"));
+    let resp = if app.compact(ui.ctx()) {
+        icons::button(ui, "panel-left", 36.0, false, tl!("Menu"))
+    } else {
+        widgets::ghost_button(ui, "panel-left", tl!("Menu"))
+    };
     egui::Popup::menu(&resp).show(|ui| {
         ui.set_min_width(230.0);
         ui.menu_button(tl!("File"), |ui| crate::commands::registry_menu(app, ui, "File"));

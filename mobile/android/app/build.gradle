@@ -1,0 +1,85 @@
+plugins {
+    id 'com.android.application'
+}
+
+def repo = rootDir.parentFile.parentFile
+// The version lives in one place: [workspace.package] in the root Cargo.toml.
+def version = (new File(repo, 'Cargo.toml').text =~ /(?s)\[workspace\.package\]\s*version = "(\d+)\.(\d+)\.(\d+)"/)
+if (!version.find()) {
+    throw new GradleException('No [workspace.package] version in Cargo.toml')
+}
+def (major, minor, patch) = (1..3).collect { version.group(it) as int }
+
+android {
+    namespace = 'ai.storyteller.pdfcraft'
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = 'ai.storyteller.pdfcraft'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = major * 1_000_000 + minor * 1_000 + patch
+        versionName = "${major}.${minor}.${patch}"
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    signingConfigs {
+        release {
+            def store = System.getenv('PDFCRAFT_ANDROID_KEYSTORE')
+            if (store) {
+                storeFile = file(store)
+                storePassword = System.getenv('PDFCRAFT_ANDROID_KEYSTORE_PASSWORD')
+                keyAlias = System.getenv('PDFCRAFT_ANDROID_KEY_ALIAS')
+                keyPassword = System.getenv('PDFCRAFT_ANDROID_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            // Unsigned without a key.
+            if (System.getenv('PDFCRAFT_ANDROID_KEYSTORE')) {
+                signingConfig = signingConfigs.release
+            }
+        }
+    }
+
+    sourceSets.main {
+        assets.srcDir layout.buildDirectory.dir('generated/web')
+        res.srcDir layout.buildDirectory.dir('generated/icon')
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.16.0'
+    implementation 'androidx.webkit:webkit:1.14.0'
+}
+
+// The site built by mobile/build-web.sh becomes assets/web.
+def copyWeb = tasks.register('copyWeb', Sync) {
+    def site = new File(repo, 'dist/web')
+    from site
+    exclude '.stage'
+    into layout.buildDirectory.dir('generated/web/web')
+    doFirst {
+        if (!new File(site, 'index.html').exists()) {
+            throw new GradleException('dist/web is missing: run mobile/build-web.sh first')
+        }
+    }
+}
+
+def copyIcon = tasks.register('copyIcon', Copy) {
+    from new File(repo, 'assets/app-icon/hicolor/512x512/apps/ai.storyteller.pdfcraft.png')
+    rename { 'app_icon.png' }
+    into layout.buildDirectory.dir('generated/icon/drawable-nodpi')
+}
+
+tasks.named('preBuild') {
+    dependsOn copyWeb, copyIcon
+}

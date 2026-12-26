@@ -1,0 +1,5 @@
+build/
+xcuserdata/
+# Made from assets/app-icon and Cargo.toml by mobile/build-web.sh.
+PdfCraft/Assets.xcassets/AppIcon.appiconset/icon.png
+Version.xcconfig

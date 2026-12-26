@@ -1,0 +1,5 @@
+<resources>
+    <string name="webview_too_old">يحتاج PdfCraft إلى إصدار أحدث من Android System WebView. حدّثه من متجر Play.</string>
+    <string name="renderer_gone">نفدت الذاكرة فأُعيد تشغيل PdfCraft.</string>
+    <string name="cannot_read">تعذّرت قراءة الملف.</string>
+</resources>

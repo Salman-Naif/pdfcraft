@@ -1,0 +1,10 @@
+<resources>
+    <color name="chrome">#19191c</color>
+
+    <!-- A dark theme is what makes the page's prefers-color-scheme dark. -->
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/chrome</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

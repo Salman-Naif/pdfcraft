@@ -497,6 +497,10 @@ Every other Linux build needs glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fe
 |---|---|---|
 | Static site | `pdfcraft-web-<ver>.zip` | Runs in a modern browser; host it on any static server |
 
+### Android and iOS
+
+Both apps are built from source or by the Mobile workflow; see [`mobile/README.md`](mobile/README.md).
+
 ---
 
 ## The Crafting Apps

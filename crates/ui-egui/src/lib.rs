@@ -38,6 +38,7 @@ mod commands;
 mod comment_props;
 pub mod comments;
 mod comments_panel;
+mod compact;
 mod compare_ui;
 pub mod control;
 mod create_multiple_ui;
@@ -84,6 +85,7 @@ mod icon_data;
 pub mod icons;
 pub mod last_session;
 pub mod motion;
+pub mod native_host;
 mod page_selection_ui;
 mod pageboxes;
 mod palette;
@@ -454,6 +456,12 @@ pub struct PdfCraftApp {
     mode_override: Option<Mode>,
     pub left: LeftPanel,
     pub left_open: bool,
+    /// The main pointer is a finger: small screens get the phone layout (`compact`).
+    pub touch_ui: bool,
+    /// On a touch screen, Select was picked to select text by dragging. Otherwise a drag scrolls.
+    pub touch_select: bool,
+    /// Whether the phone layout was in use last frame.
+    compact_shown: bool,
     pub right: Option<RightPanel>,
     /// The right panel that was open when the user switched to Read mode, which starts with the
     /// panes closed; leaving Read mode brings it back unless the user opened or closed a pane in
@@ -543,6 +551,9 @@ pub struct PdfCraftApp {
     pub os_events: Option<OsEventsFn>,
     /// Save delivers to the embedding page instead of downloading (web, see [`HostSaveFn`]).
     pub host_save: Option<HostSaveFn>,
+    /// Saves handed to the Android or iOS app and not yet answered (`native_host`).
+    #[cfg(target_arch = "wasm32")]
+    native_saves: Vec<native_host::PendingSave>,
     /// Reports unsaved work to the embedding page (web, see [`HostDirtyFn`]).
     pub host_dirty: Option<HostDirtyFn>,
     /// A pending "save changes?" question (closing a dirty tab or quitting).
@@ -798,6 +809,9 @@ impl PdfCraftApp {
             docking: docking::Workspace::default(),
             pending_panel_reveals: Vec::new(),
             left_open: true,
+            touch_ui: false,
+            touch_select: false,
+            compact_shown: false,
             right: None,
             right_before_read: None,
             comments_panel_closed: false,
@@ -847,6 +861,8 @@ impl PdfCraftApp {
             unsaved_flag: Default::default(),
             os_events: None,
             host_save: None,
+            #[cfg(target_arch = "wasm32")]
+            native_saves: Vec::new(),
             host_dirty: None,
             close_request: None,
             save_override: None,
@@ -2359,6 +2375,7 @@ impl eframe::App for PdfCraftApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         // Before egui reads this frame's wheel input.
         self.scroll_speed.apply(ctx, raw);
+        compact::drop_repeated_presses(&mut raw.events, ctx.input(|i| i.pointer.primary_down()));
         if raw.hovered_files.is_empty() && raw.dropped_files.is_empty() {
             return;
         }
@@ -2395,6 +2412,8 @@ impl eframe::App for PdfCraftApp {
             }
         }
         self.sync_theme(ctx);
+        // Back from another tool, a finger scrolls again.
+        self.touch_select &= self.quick_tool == QuickTool::Select;
         let native = ctx.native_pixels_per_point().unwrap_or(1.0);
         ui_scale::sync(ctx, ui_scale::zoom(self.ui_scale, self.system_text_scale, native), &mut self.ui_scale_applied);
         // Remember user work even if its tab is subsequently closed or Home is selected.
@@ -2482,6 +2501,8 @@ impl eframe::App for PdfCraftApp {
                 report(dirty);
             }
         }
+        #[cfg(target_arch = "wasm32")]
+        self.poll_native_saves();
         self.poll_updates();
         self.poll_print();
         // Shortcuts deferred last frame: the text field has taken that frame's typing since.
@@ -2557,6 +2578,32 @@ impl eframe::App for PdfCraftApp {
         }
         chrome::tab_strip(self, ui);
         chrome::mode_bar(self, ui);
+        let compact = self.compact(&ctx);
+        if compact && !std::mem::replace(&mut self.compact_shown, true) {
+            // The document first: nothing covers it until a panel is asked for.
+            self.left_open = false;
+            self.right = None;
+            self.pending_panel_reveals.clear();
+        }
+        self.compact_shown = compact;
+        if compact {
+            compact::bottom_bar(self, ui);
+            compact::workspace(self, ui);
+        } else {
+            self.desktop_workspace(ui);
+        }
+        self.process_pending_edits();
+        palette::show(self, &ctx);
+        dialogs::show(self, &ctx);
+        self.show_progress(&ctx);
+        widgets::toast(self, &ctx);
+        self.finish_render_frame(&ctx);
+    }
+}
+
+impl PdfCraftApp {
+    /// The rail, and the document between its docked panels.
+    fn desktop_workspace(&mut self, ui: &mut egui::Ui) {
         if self.active.is_some() {
             chrome::right_rail(self, ui);
             // Read mode hides the tools, not the navigation panes: the rail stays visible
@@ -2571,7 +2618,7 @@ impl eframe::App for PdfCraftApp {
                     .show(ui, |ui| panels::right_panel(self, ui));
             }
         }
-        let t = theme::Tokens::get(&ctx);
+        let t = theme::Tokens::get(ui.ctx());
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.pasteboard)).show(ui, |ui| {
             if self.mode == Mode::Read {
                 match self.active {
@@ -2583,16 +2630,8 @@ impl eframe::App for PdfCraftApp {
                 docking::show(self, ui);
             }
         });
-        self.process_pending_edits();
-        palette::show(self, &ctx);
-        dialogs::show(self, &ctx);
-        self.show_progress(&ctx);
-        widgets::toast(self, &ctx);
-        self.finish_render_frame(&ctx);
     }
-}
 
-impl PdfCraftApp {
     fn finish_render_frame(&mut self, ctx: &egui::Context) {
         // The Combine grid's thumbnails, whichever tab shows (renders under way still finish).
         self.combine_thumbs_frame(ctx);

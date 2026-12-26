@@ -617,6 +617,17 @@ impl PdfCraftApp {
                     return false;
                 }
             };
+            // The Android or iOS app asks where; the document counts as saved once it answers.
+            if crate::native_host::available() {
+                let generation = self.session.get(id).map_or(0, |d| d.edit_generation());
+                match crate::native_host::send(crate::native_host::Kind::Save, &pdf_name(&name), &bytes) {
+                    Ok(request) => {
+                        self.native_saves.push(crate::native_host::PendingSave { request, doc: id, generation, name, bytes, after: Box::new(after) })
+                    }
+                    Err(e) => self.notify_fmt("Couldn't save {name}: {e}", &[("name", &name), ("e", &e)]),
+                }
+                return false;
+            }
             // An embedding page that asked for saves (`?host=parent`) gets the bytes; otherwise
             // the browser downloads them.
             let to_host = self.host_save.is_some();
@@ -646,6 +657,34 @@ impl PdfCraftApp {
                 Err(e) => {
                     self.notify_fmt("Couldn't download {name}: {e}", &[("name", &name), ("e", &e.to_string())]);
                     false
+                }
+            }
+        }
+    }
+
+    /// Finish the saves the Android or iOS app has answered for (each frame).
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn poll_native_saves(&mut self) {
+        use crate::native_host::Outcome;
+        for (request, name, outcome) in crate::native_host::take_results() {
+            let pending = self.native_saves.iter().position(|s| s.request == request).map(|i| self.native_saves.swap_remove(i));
+            match outcome {
+                Outcome::Cancelled => {}
+                Outcome::Failed(e) => self.notify_fmt("Couldn't save {name}: {e}", &[("name", &name), ("e", &e)]),
+                Outcome::Saved => {
+                    let Some(save) = pending else { continue };
+                    self.notify_fmt("Saved {name}", &[("name", &save.name)]);
+                    // Edited since: the file is written, but the document still has unsaved work.
+                    if self.session.get(save.doc).is_none_or(|d| d.edit_generation() != save.generation) {
+                        continue;
+                    }
+                    let _ = self.session.mark_saved(save.doc, save.bytes, None);
+                    if let Some(doc) = self.session.get(save.doc)
+                        && let Some(view) = self.views.iter_mut().find(|v| v.id == save.doc)
+                    {
+                        view.document_changed(&doc.info);
+                    }
+                    (save.after)(self);
                 }
             }
         }
@@ -947,10 +986,18 @@ fn short_name(path: &str) -> String {
     std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())
 }
 
-/// Offer bytes as a browser download.
+#[cfg(target_arch = "wasm32")]
+fn pdf_name(name: &str) -> String {
+    if name.to_ascii_lowercase().ends_with(".pdf") { name.to_string() } else { format!("{name}.pdf") }
+}
+
+/// Offer bytes as a browser download, or as a file to save in the Android and iOS apps.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn download(name: &str, bytes: &[u8]) -> Result<(), String> {
     use wasm_bindgen::JsCast;
+    if crate::native_host::available() {
+        return crate::native_host::send(crate::native_host::Kind::Save, name, bytes).map(|_| ());
+    }
     let err = |e: wasm_bindgen::JsValue| format!("{e:?}");
     let array = js_sys::Uint8Array::from(bytes);
     let parts = js_sys::Array::of1(&array);

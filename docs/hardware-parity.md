@@ -35,11 +35,13 @@ printing are counted in their feature areas). **Platforms ≈ 70% ready, 15–30
 | Linux | no | yes | AppImage, deb, rpm, Flatpak, tarball | Chinese faces in Flatpak (#689) |
 | FreeBSD | no | yes | package | — |
 | Web | Acrobat online (cloud) | yes (WASM, offline in the browser) | static site | OCR, crash recovery, PKCS #12 signing, hosted deployment |
+| Android, iOS | Acrobat Reader (separate mobile apps) | yes (the web build in a native shell, `mobile/`) | APK and unsigned ipa from the Mobile workflow | as the web; store releases |
 
 ## Revision history
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-26 | minor | Android and iOS platform row: native shells around the web build |
 | 2026-10-11 | minor | Web printers row: printing through the browser's print dialog (gap 4 closed); Web platform row no longer lists printing |
 | 2026-10-10 | major | Created from the code, `vendor/README.md`, `.github/workflows/release.yml`, the print crate's README and user issues |
 | 2026-10-10 | minor | Windows printing shipped (#756): the Windows row's gap is closed; the web row keeps "printing" |

@@ -1,0 +1,10 @@
+<resources>
+    <color name="chrome">#f1f1f3</color>
+    <color name="icon_background">#ffffff</color>
+
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/chrome</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

@@ -374,9 +374,15 @@ fn first_supported(list: &str) -> Option<Lang> {
     list.split(['(', ')', ',', '"', '\n']).map(str::trim).filter(|s| !s.is_empty()).find_map(lang_from_tag)
 }
 
+/// The browser's languages in preference order. Builds without craft-fonts lack the faces many
+/// languages need (and a browser lends none), so those stay English.
 #[cfg(target_arch = "wasm32")]
 fn detect_system_lang() -> Lang {
-    Lang::EN
+    if pdfcraft_fonts::CRAFT_FONTS.is_empty() {
+        return Lang::EN;
+    }
+    let Some(navigator) = web_sys::window().map(|w| w.navigator()) else { return Lang::EN };
+    navigator.languages().iter().filter_map(|l| l.as_string()).find_map(|l| lang_from_tag(&l)).unwrap_or(Lang::EN)
 }
 
 thread_local! {

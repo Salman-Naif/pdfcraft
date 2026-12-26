@@ -21,6 +21,8 @@ const GAP: f32 = 14.0;
 const MARGIN: f32 = 28.0;
 /// Horizontal gutter that keeps pages clear of the floating quick-action bar.
 const SIDE: f32 = 70.0;
+/// The same on a phone, where the quick-action bar is below the pages.
+const COMPACT_SIDE: f32 = 8.0;
 const THUMB_TAG: u64 = 1 << 63;
 const TEXT_TAG: u64 = 1 << 62;
 /// A page rendered for the organize grid at the size it is drawn there.
@@ -361,6 +363,8 @@ pub struct DocView {
     last_queue: Vec<RenderRequest>,
     viewport_w: f32,
     viewport_h: f32,
+    /// Room kept left and right of the pages: [`SIDE`], or [`COMPACT_SIDE`] on a phone.
+    side: f32,
     page_count: usize,
     /// Page heights in points (view space), for mapping text positions to scroll offsets.
     page_heights: Vec<f32>,
@@ -616,6 +620,7 @@ impl DocView {
             last_queue: Vec::new(),
             viewport_w: 800.0,
             viewport_h: 600.0,
+            side: SIDE,
             page_count: info.pages.len(),
             page_heights: info.pages.iter().map(|p| p.height).collect(),
             screen_rects: Vec::new(),
@@ -1029,7 +1034,7 @@ impl DocView {
         let point = |x: Option<f32>, y: Option<f32>| p.dest_fraction(x, y, self.rotation);
         // The window's top-left as far as pages go: its left edge is the gutter that keeps them
         // clear of the floating quick-action bar, so `left` 0 shows the page's edge beside it.
-        let corner = vec2(SIDE, 0.0);
+        let corner = vec2(self.side, 0.0);
         let (fx, fy, rel) = match dest {
             DestView::Top => return,
             DestView::Xyz { left, top, zoom } => {
@@ -1664,7 +1669,7 @@ impl DocView {
         } else {
             (max_w, largest(|s| s.1))
         };
-        let avail_w = (self.viewport_w - 2.0 * SIDE).max(100.0);
+        let avail_w = (self.viewport_w - 2.0 * self.side).max(100.0);
         let per_row = if self.layout == PageLayout::TwoUp { 2.0 } else { 1.0 };
         match self.fit {
             Fit::Width => self.zoom = (avail_w - GAP * (per_row - 1.0)) / (w * PT * per_row),
@@ -1686,7 +1691,7 @@ impl DocView {
         let shown = info.pages.iter().enumerate().filter(|&(i, _)| single.is_none_or(|c| c == i));
         let max_w = shown.map(|(_, p)| self.display_size(p).0).fold(0.0, f32::max);
         let per_row = if self.layout == PageLayout::TwoUp { 2.0 } else { 1.0 };
-        (max_w * self.zoom * PT * per_row + 2.0 * SIDE).max(avail_w)
+        (max_w * self.zoom * PT * per_row + 2.0 * self.side).max(avail_w)
     }
 
     /// Page rects in content coordinates (origin at the scroll content's top-left).
@@ -1699,7 +1704,7 @@ impl DocView {
                 for p in &info.pages {
                     let (w, h) = self.display_size(p);
                     let size = vec2(w * s, h * s);
-                    rects.push(Rect::from_min_size(pos2(((content_w - size.x) / 2.0).max(SIDE), y), size));
+                    rects.push(Rect::from_min_size(pos2(((content_w - size.x) / 2.0).max(self.side), y), size));
                     y += size.y + GAP;
                 }
             }
@@ -1714,7 +1719,8 @@ impl DocView {
                     let sizes: Vec<Vec2> = pair.iter().map(|p| self.display_size(p)).map(|(w, h)| vec2(w * s, h * s)).collect();
                     let row_w: f32 = sizes.iter().map(|v| v.x).sum::<f32>() + GAP * (sizes.len() as f32 - 1.0);
                     let row_h = sizes.iter().map(|v| v.y).fold(0.0, f32::max);
-                    let mut x = if self.cover && ri == 0 { (content_w / 2.0 + GAP / 2.0).max(SIDE) } else { ((content_w - row_w) / 2.0).max(SIDE) };
+                    let mut x =
+                        if self.cover && ri == 0 { (content_w / 2.0 + GAP / 2.0).max(self.side) } else { ((content_w - row_w) / 2.0).max(self.side) };
                     for size in sizes {
                         rects.push(Rect::from_min_size(pos2(x, y + (row_h - size.y) / 2.0), size));
                         x += size.x + GAP;
@@ -2027,6 +2033,8 @@ const KEY_SCROLL_LINE: f32 = 40.0;
 
 pub fn document_area(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
+    let compact = app.compact(ui.ctx());
+    let touch_pan = app.touch_pan();
     // Keyboard scrolling applies to this frame's page view only, never later.
     let key_scroll = std::mem::take(&mut app.views[index].key_scroll);
     // The Search panel closed: its search moves to the find bar.
@@ -2080,6 +2088,7 @@ pub fn document_area(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui) {
     }
 
     let avail = ui.available_rect_before_wrap();
+    view.side = if compact { COMPACT_SIDE } else { SIDE };
     view.viewport_w = avail.width();
     view.viewport_h = avail.height();
     let old_zoom = view.zoom;
@@ -2111,7 +2120,8 @@ pub fn document_area(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui) {
     let navigation_enabled = app.dialog.is_none() && app.close_request.is_none() && !app.palette_open && ui.is_enabled() && ui.input(|i| i.focused);
     if zoom_delta.is_finite() && zoom_delta > 0.0 && zoom_delta != 1.0 && navigation_enabled && ui.rect_contains_pointer(navigation_rect) {
         let z = view.zoom * zoom_delta;
-        match ui.input(|i| i.pointer.hover_pos()) {
+        // Two fingers zoom around the point between them, not around the first one.
+        match ui.input(|i| i.multi_touch().map(|m| m.center_pos).or(i.pointer.hover_pos())) {
             Some(p) => view.zoom_at(z, p),
             None => view.set_zoom(z),
         }
@@ -2227,7 +2237,8 @@ pub fn document_area(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui) {
     let mut scroll = egui::ScrollArea::both().auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource {
         drag: if middle_gesture {
             egui::scroll_area::DragScroll::Never
-        } else if app.quick_tool == QuickTool::Hand {
+        } else if app.quick_tool == QuickTool::Hand || touch_pan {
+            // `OnTouch` starts working only after the first touch, which would be lost.
             egui::scroll_area::DragScroll::Always
         } else {
             egui::scroll_area::DragScroll::OnTouch
@@ -2361,7 +2372,8 @@ pub fn document_area(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui) {
     let out = scroll.show_viewport(ui, |ui, viewport| {
         // egui's drag responses accept every pointer button. Keep a wheel gesture from also
         // selecting text, drawing a mark, or panning with the Hand tool.
-        if middle_gesture {
+        let fingers = ui.input(|i| i.multi_touch());
+        if middle_gesture || fingers.is_some() {
             let opacity = ui.opacity();
             ui.disable();
             // Only interactions pause; the document must keep its original colours.
@@ -2369,11 +2381,15 @@ pub fn document_area(app: &mut PdfCraftApp, index: usize, ui: &mut egui::Ui) {
         }
         // Middle-button auto-scroll, the keyboard and precise touchpad input (#759); positive y
         // moves the content down. All three scroll without easing, unlike egui's wheel default.
-        let delta = auto_delta - vec2(0.0, key_scroll) + precise_scroll;
+        // Two fingers move the page with any tool, also one that draws with a single finger.
+        let finger_pan = fingers.map_or(Vec2::ZERO, |m| m.translation_delta);
+        let delta = auto_delta - vec2(0.0, key_scroll) + precise_scroll + finger_pan;
         if delta != Vec2::ZERO {
             ui.scroll_with_delta_animation(delta, egui::style::ScrollAnimation::none());
         }
-        let (resp_rect, resp) = ui.allocate_exact_size(vec2(content_w, content_h), Sense::click_and_drag());
+        // A finger's drag belongs to the scroll area, which also keeps the page gliding.
+        let sense = if touch_pan { Sense::click() } else { Sense::click_and_drag() };
+        let (resp_rect, resp) = ui.allocate_exact_size(vec2(content_w, content_h), sense);
         // The Hand tool pans: the content widget takes every drag, so scroll by its delta.
         if hand {
             if resp.dragged() {
@@ -3373,7 +3389,9 @@ fn selection_actions(ui: &mut egui::Ui, viewport: Rect, view: &mut DocView, info
     let mut chosen = None;
     egui::Area::new(egui::Id::new(("text-selection-actions", view.id.0))).order(egui::Order::Foreground).fixed_pos(pos2(x, y)).show(ui.ctx(), |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.horizontal(|ui| {
+            // One row where it fits; a phone gets two.
+            ui.set_max_width((viewport.width() - 32.0).max(1.0));
+            ui.horizontal_wrapped(|ui| {
                 for (label, action) in [
                     (tl!("Add comment"), SelectionAction::Note),
                     (tl!("Highlight"), SelectionAction::Markup(comments::CommentTool::Highlight)),
@@ -3531,7 +3549,7 @@ fn find_bar(view: &mut DocView, pages: usize, area: Rect, ui: &mut egui::Ui, t: 
     egui::Area::new(egui::Id::new("find-bar"))
         .order(egui::Order::Middle)
         .pivot(Align2::RIGHT_TOP)
-        .fixed_pos(area.right_top() + vec2(-18.0, 12.0))
+        .fixed_pos(area.right_top() + vec2(if area.width() < 480.0 { -8.0 } else { -18.0 }, 12.0))
         .show(ui.ctx(), |ui| {
             egui::Frame::NONE
                 .fill(t.card)
@@ -3545,7 +3563,8 @@ fn find_bar(view: &mut DocView, pages: usize, area: Rect, ui: &mut egui::Ui, t: 
                         let edit = egui::TextEdit::singleline(&mut find.query)
                             .id(egui::Id::new("find-input"))
                             .hint_text(tl!("Find text"))
-                            .desired_width(220.0)
+                            // A phone is narrower than the bar: the status and four buttons need the rest.
+                            .desired_width((area.width() - 260.0).clamp(80.0, 220.0))
                             .frame(egui::Frame::NONE);
                         let r = ui.add(edit);
                         if find.focus {
@@ -3802,8 +3821,14 @@ fn notice_bar(ui: &mut egui::Ui, t: &Tokens, icon: &str, icon_color: Color32, te
 /// The floating quick-action bar at the left edge of the document area.
 fn quick_bar(app: &mut PdfCraftApp, area: Rect, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
-    let pos = area.left_top() + vec2(14.0, 14.0);
-    egui::Area::new(egui::Id::new("quick-bar")).order(egui::Order::Middle).fixed_pos(pos).show(ui.ctx(), |ui| {
+    // At the left edge, or along the bottom of a phone's narrow page.
+    let compact = app.compact(ui.ctx());
+    let (pivot, pos) = if compact {
+        (Align2::CENTER_BOTTOM, area.center_bottom() - vec2(0.0, 10.0))
+    } else {
+        (Align2::LEFT_TOP, area.left_top() + vec2(14.0, 14.0))
+    };
+    egui::Area::new(egui::Id::new("quick-bar")).order(egui::Order::Middle).pivot(pivot).fixed_pos(pos).show(ui.ctx(), |ui| {
         egui::Frame::NONE
             .fill(t.card)
             .stroke(Stroke::new(1.0, t.border))
@@ -3811,13 +3836,18 @@ fn quick_bar(app: &mut PdfCraftApp, area: Rect, ui: &mut egui::Ui) {
             .shadow(egui::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(if t.dark() { 100 } else { 28 }) })
             .inner_margin(egui::Margin::same(6))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.vertical(|ui| {
-                    if icons::button(ui, "mouse-pointer-2", 32.0, app.quick_tool == QuickTool::Select, tl!("Select (V)")).clicked() {
+                ui.spacing_mut().item_spacing = Vec2::splat(2.0);
+                let layout = if compact { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::top_down(egui::Align::Min) };
+                ui.allocate_ui_with_layout(vec2(0.0, 0.0), layout, |ui| {
+                    let panning = app.touch_pan();
+                    if icons::button(ui, "mouse-pointer-2", 32.0, app.quick_tool == QuickTool::Select && !panning, tl!("Select (V)")).clicked() {
                         app.quick_tool = QuickTool::Select;
+                        app.touch_select = true;
                     }
-                    if icons::button(ui, "hand", 32.0, app.quick_tool == QuickTool::Hand, tl!("Hand (H)")).clicked() {
-                        app.quick_tool = QuickTool::Hand;
+                    if icons::button(ui, "hand", 32.0, app.quick_tool == QuickTool::Hand || panning, tl!("Hand (H)")).clicked() {
+                        // On a touch screen dragging pans while taps still select comments and fields.
+                        app.quick_tool = if app.touch_ui { QuickTool::Select } else { QuickTool::Hand };
+                        app.touch_select = false;
                     }
                     // Comment ▸, Highlight ▸, Draw ▸ (Acrobat's comment toolbar groups). Clicking a
                     // group selects its last-used tool; clicking it again opens the flyout.

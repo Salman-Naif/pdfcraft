@@ -28,12 +28,30 @@ pub fn modal(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug) ->
     egui::Modal::new(egui::Id::new(id)).frame(dialog_frame(ctx))
 }
 
-/// Show [`modal`], outline its controls, and remember the card rect for layout checks.
+/// Room left around a dialog that is as wide as the screen: its own padding and a margin.
+const DIALOG_MARGIN: f32 = 2.0 * DIALOG_PAD_X as f32 + 16.0;
+/// Screens smaller than this (phones) get dialogs that scroll.
+const SMALL_SCREEN: egui::Vec2 = vec2(640.0, 480.0);
+
+/// Make a dialog `width` wide, or as wide as the screen has room for.
+pub fn fit_width(ui: &mut egui::Ui, width: f32) {
+    let room = ui.ctx().content_rect().width() - DIALOG_MARGIN;
+    ui.set_width(width.min(room.max(1.0)));
+}
+
+/// Show [`modal`], outline its controls, and remember the card rect for layout checks. On a
+/// phone the contents scroll, as they may not fit.
 pub fn show_modal<R>(ctx: &egui::Context, id: &str, content: impl FnOnce(&mut egui::Ui) -> R) -> egui::ModalResponse<R> {
     let stored = egui::Id::new(id);
     modal(ctx, id).show(ctx, |ui| {
         begin_dialog(ui);
-        let inner = content(ui);
+        let screen = ui.ctx().content_rect().size();
+        let inner = if screen.x >= SMALL_SCREEN.x && screen.y >= SMALL_SCREEN.y {
+            content(ui)
+        } else {
+            let room = (screen - vec2(DIALOG_MARGIN, DIALOG_MARGIN)).max(vec2(1.0, 1.0));
+            egui::ScrollArea::both().id_salt("small-screen-dialog").max_width(room.x).max_height(room.y).show(ui, content).inner
+        };
         // The frame's stroke sits outside this content rect; the stored card is the fill.
         let card = ui.min_rect().expand2(egui::vec2(f32::from(DIALOG_PAD_X), f32::from(DIALOG_PAD_Y)));
         ui.ctx().data_mut(|d| d.insert_temp(stored.with("card"), card));

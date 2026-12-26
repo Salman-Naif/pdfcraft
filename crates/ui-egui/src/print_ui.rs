@@ -410,6 +410,16 @@ impl PdfCraftApp {
     /// prepared is replaced. The dialog closes at once.
     #[cfg(target_arch = "wasm32")]
     fn print_in_browser(&mut self, name: String, bytes: Vec<u8>, sheets: Vec<(f64, f64)>) -> bool {
+        // A web view can't print; the Android and iOS apps print the PDF itself.
+        if crate::native_host::available() {
+            return match crate::native_host::send(crate::native_host::Kind::Print, &name, &bytes) {
+                Ok(_) => true,
+                Err(e) => {
+                    self.notify_error(e);
+                    false
+                }
+            };
+        }
         match crate::web_print::WebPrintJob::new(bytes, sheets, name) {
             Ok(job) => {
                 let n = job.total().to_string();
@@ -648,16 +658,18 @@ pub(crate) fn body(
     labels: &[String],
     thumb: &mut dyn FnMut(usize) -> Option<egui::TextureId>,
 ) -> (bool, bool) {
-    ui.set_width(820.0);
+    widgets::fit_width(ui, 820.0);
     ui.label(egui::RichText::new(tl!("Print")).font(theme::semibold(18.0)));
     ui.add_space(8.0);
     let settings = d.settings(sizes.len(), labels);
     let sheets = settings.as_ref().ok().and_then(|s| print::layout(sizes, s).ok()).unwrap_or_default();
     d.sheet = d.sheet.min(sheets.len().saturating_sub(1));
-    ui.horizontal_top(|ui| {
+    // The preview beside the settings, or below them on a phone.
+    let stacked = ui.ctx().content_rect().width() < 640.0;
+    let columns = |ui: &mut egui::Ui| {
         // Settings.
         ui.vertical(|ui| {
-            ui.set_width(470.0);
+            widgets::fit_width(ui, 470.0);
             egui::Grid::new("print-top").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
                 ui.label(tl!("Printer:"));
                 let before = d.printer.clone();
@@ -1004,12 +1016,19 @@ pub(crate) fn body(
                     ui.label(crate::i18n::fmt(tl!("PDF scale: {scale}%"), &[("scale", &format!("{scale:.2}"))]));
                     ui.label(egui::RichText::new(tl!("Printer paper and scaling may differ. Check driver settings.")).small().color(t.text_muted));
                     if (scale - 100.0).abs() > 0.01 {
-                        ui.label(egui::RichText::new(tl!("Drawing scale changes. Use Actual size for full-scale plans.")).small().color(t.text_muted));
+                        ui.label(
+                            egui::RichText::new(tl!("Drawing scale changes. Use Actual size for full-scale plans.")).small().color(t.text_muted),
+                        );
                     }
                 }
             }
         });
-    });
+    };
+    if stacked {
+        ui.vertical(columns);
+    } else {
+        ui.horizontal_top(columns);
+    }
     ui.add_space(12.0);
     let (mut go, mut cancel) = (false, false);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
